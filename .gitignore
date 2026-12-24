@@ -1,0 +1,49 @@
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# OS-generated files
+.DS_Store
+._*
+Thumbs.db
+desktop.ini
+.Spotlight-V100/
+.Trashes/
+
+# IDE
+.vscode/
+.idea/
+
+# Generated files
+*.log
+.checkpoints/
+
+# Local farmer records and private exports
+runtime/
+private/
+*.private.csv
+*.pem
+*.key
+.coverage
+.ruff_cache/
+.mypy_cache/
+
+# Legacy serialized models
+*.pkl
+*.pickle
+
+# Local only until redistribution rights are confirmed.
+# The model card also contains evaluation tables from the historical data.
+/datasets/historic_pest_disease_100_multilang_ready.csv
+/datasets/organic_bio_treatment_100_multilang.csv
+/backend/models/
+/MODEL_CARD.md

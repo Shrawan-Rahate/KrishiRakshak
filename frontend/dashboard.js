@@ -1,0 +1,191 @@
+async function logout() {
+  try {
+    await api('auth/logout', {});
+    location.replace('login.html');
+  } catch (error) { showToast(error.message, 'err'); }
+}
+
+
+const labels = {
+  loading: ['Loading analysis…', 'विश्लेषण जारी है…', 'विश्लेषण सुरू आहे…'],
+  invalid: ['Check the farmer ID and inputs', 'किसान ID और आँकड़े जाँचें', 'शेतकरी ID आणि माहिती तपासा'],
+  unavailable: ['Analysis unavailable', 'विश्लेषण उपलब्ध नहीं है', 'विश्लेषण उपलब्ध नाही'],
+  modelError: ['Model unavailable', 'मॉडल उपलब्ध नहीं है', 'मॉडेल उपलब्ध नाही'],
+  demo: ['Sample weather', 'नमूना मौसम', 'नमुना हवामान'],
+  inferred: ['Random Forest inference', 'रैंडम फॉरेस्ट का अनुमान', 'रँडम फॉरेस्ट अंदाज'],
+  index: ['Index, not probability', 'सूचकांक, संभावना नहीं', 'निर्देशांक, संभाव्यता नाही'],
+  metrics: ['Holdout accuracy · pest / disease', 'परीक्षण सटीकता · कीट / रोग', 'चाचणी अचूकता · कीड / रोग'],
+  empty: ['No matching reference', 'कोई मेल खाता संदर्भ नहीं', 'जुळणारा संदर्भ नाही'],
+  days: ['days before harvest', 'कटाई से पहले दिन', 'कापणीपूर्वी दिवस'],
+  disabled: ['SMS alerts disabled', 'SMS अलर्ट बंद', 'SMS सूचना बंद']
+};
+const label = key => labels[key][{en:0, hi:1, mr:2}[lang]];
+const percent = value => (value * 100).toFixed(1) + '%';
+let analysis = {state:'loading'};
+
+async function fetchFarmer() {
+  const id = byId('fid-in').value.trim().toUpperCase();
+  const button = document.querySelector('.btn-fetch');
+  if (button.disabled) return;
+  button.disabled = true;
+  analysis = {state:'loading'};
+  byId('farmer-section').classList.add('hidden');
+  renderAnalysis();
+  try {
+    if (!/^FR[0-9]{5}$/.test(id)) {
+      analysis.state = 'invalid';
+      return;
+    }
+    const {farmer} = await api('farmer/' + id);
+    renderFarmerCard(farmer, id);
+    byId('sb-nm').textContent = id;
+    byId('sb-ph').textContent = farmer.mobile;
+    byId('sb-av').textContent = id.slice(-2);
+    const {weather: w} = await api('weather');
+    analysis.weather = w;
+    sampleAlerts = w.source === 'demo';
+    renderAlerts();
+    renderAnalysis();
+    const result = await api('predict', {
+      farmer_id: id, temperature: w.temperature_avg, humidity: w.humidity_avg,
+      rainfall: w.rainfall_mm, wind_speed: w.wind_speed,
+      units: {temperature:"°C", humidity:"%", rainfall:"mm", wind_speed:"km/h"},
+      crop: farmer.crop, soil_type: farmer.soil_type, crop_stage: farmer.crop_stage
+    });
+    analysis.result = result.prediction;
+    analysis.state = 'inferred';
+  } catch (error) {
+    analysis.state = [403,422].includes(error.status) ? 'invalid'
+      : error.status === 503 && analysis.weather ? 'modelError' : 'unavailable';
+  } finally {
+    button.disabled = false;
+    renderAnalysis();
+  }
+}
+
+function renderAnalysis() {
+  const {state, weather:w, result:r} = analysis;
+  const sample = w?.source === 'demo';
+  const source = sample ? label('demo') : 'OpenWeatherMap';
+  byId('prediction-state').textContent = [w && source, label(state), label('disabled')].filter(Boolean).join(' · ');
+  byId('w-ic').textContent = w?.icon || '—';
+  byId('w-tmp').textContent = w ? w.temperature_avg + '°C' : '—';
+  byId('w-desc').textContent = w?.description || '—';
+  byId('w-loc').textContent = w ? source : '—';
+  byId('w-hum').textContent = w ? w.humidity_avg + '%' : '—';
+  byId('w-wind').textContent = w ? w.wind_speed + ' km/h' : '—';
+  byId('w-rain').textContent = w ? w.rainfall_mm + ' mm' : '—';
+  byId('w-feel').textContent = w ? w.feels_like + '°C' : '—';
+  byId('weather-source').textContent = w ? source : '—';
+  byId('w-time').textContent = '';
+  byId('sol-card').style.display = 'none';
+  document.querySelector('.ml-dot').style.background = r ? '' : '#999';
+  if (!r) {
+    for (const id of ['pest-list','dis-list','r-badge','ml-time']) byId(id).textContent = label(state);
+    byId('ml-version').textContent = 'Random Forest';
+    byId('g-val').textContent = '—';
+    byId('g-arc').setAttribute('stroke-dasharray', '0 390');
+    return;
+  }
+  const {version, holdout, test_rows} = r.model;
+  byId('ml-version').textContent = 'Random Forest · ' + version;
+  byId('ml-time').textContent = label('metrics') + ' (n=' + test_rows + ') · ' +
+    percent(holdout.pest.forest.accuracy) + ' / ' + percent(holdout.disease.forest.accuracy);
+  renderPreds('pest-list', r.pests);
+  renderPreds('dis-list', r.diseases);
+  updateGauge(r.risk_index);
+  renderSolutions(r.treatments);
+}
+
+let sampleAlerts = false;
+let selectedFilter = 'all';
+function renderAlerts() {
+  const list = byId('al-list');
+  list.textContent = 'SMS alerts disabled. No messages sent.';
+  if (!sampleAlerts || !['all', 'info'].includes(selectedFilter)) return;
+  const example = document.createElement('div');
+  example.className = 'al-item info';
+  example.textContent = '📱 Simulated SMS preview · Review the sample weather on your dashboard. No SMS sent.';
+  list.appendChild(example);
+}
+function filterAl(button, type) {
+  selectedFilter = type;
+  document.querySelectorAll('.f-btn').forEach(b => b.classList.toggle('active', b === button));
+  renderAlerts();
+}
+
+const initialAnalysis = api('auth/me').then(({farmer_id}) => {
+  byId('fid-in').value = farmer_id;
+  renderAlerts();
+  return fetchFarmer();
+}).catch(() => { analysis = {state:'unavailable'}; renderAnalysis(); });
+window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
+function renderFarmerCard(f, id) {
+  document.getElementById('empty-st').style.display = 'none';
+  document.getElementById('farmer-section').classList.remove('hidden');
+  document.getElementById('fp-nm').textContent = f.name;
+  document.getElementById('fp-crop').textContent = '🌾 ' + f.crop;
+  document.getElementById('fp-dist').textContent = '📍 ' + f.district + ', ' + f.state;
+  document.getElementById('fp-area').textContent = '🌱 ' + f.land_area_acres + ' Acres';
+  document.getElementById('fp-soil').textContent = '🪨 ' + f.soil_type;
+  document.getElementById('fp-mob').textContent = '📞 +91 ' + f.mobile;
+  document.getElementById('fp-stg').textContent = '🗓 ' + (f.crop_stage || '') + '·' + (f.season || '');
+  document.getElementById('fp-id').textContent = 'ID: ' + id;
+}
+
+function renderPreds(id, candidates) {
+  const list = byId(id);
+  list.replaceChildren();
+  for (const item of candidates) {
+    const row = document.createElement('div');
+    row.className = 'pred-row';
+    row.innerHTML = '<div class="pred-top"><span class="pred-nm"></span><span class="pred-pct"></span></div><div class="bar-bg"><div class="bar"></div></div>';
+    const score = item.probability;
+    const pct = row.querySelector('.pred-pct');
+    pct.textContent = percent(score);
+    pct.style.color = score > .55 ? '#ef4444' : score > .30 ? '#f59e0b' : '#059669';
+    row.querySelector('.pred-nm').textContent = item.name;
+    const bar = row.querySelector('.bar');
+    bar.classList.add(score > .55 ? 'bh' : score > .30 ? 'bm' : 'bl');
+    bar.style.width = percent(score);
+    list.appendChild(row);
+  }
+}
+
+function updateGauge(index) {
+  const arc = byId('g-arc'), value = byId('g-val'), badge = byId('r-badge');
+  const circumference = 2 * Math.PI * 62;
+  const [color, style] = index < 35 ? ['#059669','rl'] : index < 60 ? ['#f59e0b','rm']
+    : index < 80 ? ['#ef4444','rh'] : ['#dc2626','rc'];
+  arc.setAttribute('stroke-dasharray', (index / 100 * circumference) + ' ' + circumference);
+  arc.setAttribute('stroke', color);
+  value.style.color = color;
+  value.textContent = index.toFixed(1);
+  badge.className = 'r-badge ' + style;
+  badge.textContent = label('index');
+}
+
+function renderSolutions(rows) {
+  byId('sol-card').style.display = 'block';
+  const grid = byId('sol-grid');
+  grid.replaceChildren();
+  if (!rows.length) grid.textContent = label('empty');
+  rows.forEach((row, index) => {
+    const card = document.createElement('div');
+    card.className = 'sol-step';
+    const fields = [
+      ['sn', index + 1],
+      ['org-badge', '🌿 ' + row.type + ' · ' + row.pest_or_disease],
+      ['sol-title', row['treatment_name_' + lang] || row.treatment_name],
+      ['sol-desc', row['instruction_' + lang] || row.application_timing],
+      ['sol-dosage', '💊 ' + row.dosage_per_acre + ' · ⏱ ' + row.safety_days_before_harvest + ' ' + label('days')]
+    ];
+    for (const [className, text] of fields) {
+      const field = document.createElement('div');
+      field.className = className;
+      field.textContent = text;
+      card.appendChild(field);
+    }
+    grid.appendChild(card);
+  });
+}
