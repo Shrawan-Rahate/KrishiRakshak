@@ -18,7 +18,7 @@ async function local(path, options = {}) {
   return res;
 }
 const health = await (await local('/api/health')).json();
-assert.equal(health.demo_mode, true, 'Start a local Phase 2 demo first');
+assert.equal(health.demo_mode, true, 'Start a local Phase 3 demo first');
 const post = (path, body) => local(path, {method:'POST', headers:{'Content-Type':'application/json'},
   body:JSON.stringify(body)});
 const phone = '0000000001';
@@ -57,20 +57,51 @@ try {
   assert.equal(ids['sol-grid'].children.length,prediction.treatments.length);
   assert.match(ids['prediction-state'].textContent,/Sample weather.*Random Forest/);
   assert.equal(ids['weather-source'].textContent, 'Sample weather');
+  assert.equal(ids['why-card'].hidden, false);
+  assert.equal(ids['why-title'].textContent, 'Why this prediction?');
+  const [head, body, foot] = ids['why-table'].children;
+  assert.equal(body.children.length, 8);
+  const fields = ['temperature_avg','humidity_avg','rainfall_mm','wind_speed','crop','soil_type','crop_stage'];
+  for (const [i, task] of ['risk','pest','disease'].entries()) {
+    const item = prediction.explanations[task];
+    assert.equal(item.status, 'available');
+    const scale = i ? 100 : 1;
+    const score = x => (x * scale).toFixed(2) + (i ? '%' : '');
+    if (i) assert.ok(head.children[0].children[i+1].textContent.includes(prediction[task+'s'][0].name));
+    assert.equal(body.children[0].children[i+1].textContent, score(item.baseline));
+    assert.equal(foot.children[0].children[i+1].textContent, score(item.output));
+    fields.forEach((feature, j) => {
+      const value = item.contributions[feature] * scale;
+      const text = body.children[j+1].children[i+1].textContent;
+      if (value !== 0) assert.equal(text[0], value > 0 ? '+' : '−');
+      if (Math.abs(value) >= 0.005) assert.equal(Number(text.replace('−', '-')), Number(value.toFixed(2)));
+    });
+  }
   assert.doesNotMatch(html, /LIVE OpenWeatherMap|ML_LOOKUP|TREATMENTS_DB/);
   console.log(prediction.model.version, name('pest-list'), name('dis-list'), ids['g-val'].textContent);
   for (const language of ['hi','mr']) {
     context.setLang(language);
     assert.match(ids['prediction-state'].textContent,/[\u0900-\u097f]/);
+    assert.match(ids['why-title'].textContent,/[\u0900-\u097f]/);
+    assert.match(ids['why-note'].textContent,/[\u0900-\u097f]/);
+    assert.match(ids['why-table'].children[1].children[1].children[0].textContent,/[\u0900-\u097f]/);
   }
   context.setLang('en');
+  assert.equal(paths.filter(p=>p==='/api/predict').length,1);
+  context.fetch = (path,opts)=>path==='/api/predict' ?
+    Response.json({prediction:{...prediction, explanations:{}}}) : local(path,opts);
+  await context.fetchFarmer();
+  assert.equal(ids['why-guide'].textContent, 'Explanation unavailable');
+  assert.equal(ids['why-table'].children.length, 0);
+  assert.equal(ids['g-val'].textContent, prediction.risk_index.toFixed(1));
   context.fetch = (path,opts)=>path==='/api/predict' ?
     new Response('{"detail":"Unavailable"}',{status:503}) : local(path,opts);
   await context.fetchFarmer();
   assert.equal(ids['g-val'].textContent,'—');
   assert.equal(ids['pest-list'].textContent,'Model unavailable');
   assert.equal(ids['sol-card'].style.display,'none');
-  console.log('Dashboard integration, language switching and failure state passed');
+  assert.equal(ids['why-card'].hidden,true);
+  console.log('Dashboard integration, SHAP units, language switching and failure states passed');
 } finally {
   await post('/api/auth/logout',{});
 }

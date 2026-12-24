@@ -7,6 +7,7 @@ import joblib
 import numpy as np
 import pandas as pd
 
+from backend.ml.explain import explain
 from backend.ml.schema import CSV, FEATURES, FORMAT, MODELS, NOMINAL, NUMERIC, TASKS, digest, versions
 
 
@@ -45,8 +46,9 @@ def public_meta(meta):
     return {k: meta[k] for k in ("version", "train_rows", "test_rows", "holdout", "units", "risk")}
 
 
-def candidates(model, frame):
-    scores = model.predict_proba(frame)[0]
+def candidates(model, frame, scores=None):
+    if scores is None:
+        scores = model.predict_proba(frame)[0]
     return [{"name": str(model.classes_[i]), "probability": round(float(scores[i]), 6)}
             for i in np.argsort(-scores, kind="stable")[:3] if scores[i] > 0]
 
@@ -62,9 +64,16 @@ def predict(values):
     models, meta = load_bundle()
     frame = pd.DataFrame([values], columns=FEATURES)
     try:
-        return {"pests": candidates(models["pest"], frame),
-                "diseases": candidates(models["disease"], frame),
-                "risk_index": round(float(models["risk"].predict(frame)[0]), 2),
-                "model": public_meta(meta)}
+        risk = float(models["risk"].predict(frame)[0])
+        result = {"risk_index": round(risk, 2), "model": public_meta(meta)}
+        outputs = {"risk": (risk, None)}
+        for task in ("pest", "disease"):
+            model = models[task]
+            scores = model.predict_proba(frame)[0]
+            ranked = candidates(model, frame, scores)
+            result[task + "s"] = ranked
+            outputs[task] = (float(scores.max()), ranked[0]["name"])
     except Exception as exc:
         raise ModelUnavailable() from exc
+    result["explanations"] = explain(models, frame, outputs)
+    return result

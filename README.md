@@ -1,21 +1,21 @@
 # KrishiRakshak
 
-Phase 2 is a local FastAPI preview with the original multilingual HTML interface. The default demo uses synthetic identities, fixed sample weather and locally trained Random Forest pipelines. It sends no messages and needs no provider credentials. Do not use it for farm decisions or expose it to the internet.
+Phase 3 is a local FastAPI preview with the original multilingual HTML interface. The default demo uses synthetic identities, fixed sample weather and locally trained Random Forest pipelines. It sends no messages and needs no provider credentials. Do not use it for farm decisions or expose it to the internet.
 
 ## Implemented vs Planned
 
-**Implemented in Phase 2**
+**Implemented through Phase 3**
 
 - Synthetic demo accounts, OTP verification, expiring sessions and farmer-specific access checks.
 - Offline Random Forest training, farmer-grouped evaluation and authenticated inference for pest and disease candidates and a derived risk index.
 - English, Hindi and Marathi dashboard with sample weather and crop-specific treatment references.
+- Local TreeSHAP explanations for the risk index and both top-ranked candidates, available in English, Hindi and Marathi.
 
 **Planned for future development**
 
-- SHAP explanations for the Random Forest outputs.
 - Limited crop disease image classification using MobileNetV3 and PyTorch transfer learning.
 
-Neither planned feature is available in this release.
+Image classification is outside this release.
 
 ## Local files required before startup
 
@@ -29,6 +29,36 @@ Place the following files at these paths relative to the repository root. FastAP
 | `datasets/organic_bio_treatment_100_multilang.csv` | Treatment reference lookup |
 
 Then [train locally](#reproduce-the-models) or provision a trusted matching set of outputs. Inference requires `backend/models/forest.joblib` and `backend/models/model_meta.json` from the same build and the original historical CSV. The full test suite also needs `backend/models/evaluation.json`. Training generates all three files from the historical CSV alone. The local `MODEL_CARD.md` is optional documentation.
+
+## Reproduce the SHAP explanations
+
+Use the trusted local Phase 2 bundle and matching files listed above. There is no need to retrain for Phase 3. In the existing Python 3.12 virtual environment install the pinned SHAP package with the existing scientific versions held fixed.
+
+```sh
+.venv/bin/python -m pip install "shap==0.49.1" "numpy==1.26.4" "pandas==2.2.2" "scikit-learn==1.4.2" "scipy==1.17.1" "joblib==1.4.2"
+.venv/bin/python -m pip check
+DEMO_MODE=true .venv/bin/python -B -m unittest -v test_explain test_api test_fast2sms
+```
+
+Follow the demo login below and expand **Why this prediction?** under the candidate cards. Switch languages to read the same explanation in Hindi or Marathi. For a scripted check, run the dashboard test under [Offline checks](#offline-checks). The authenticated POST /api/predict response includes `prediction.explanations` with `risk`, `pest` and `disease` entries. No additional endpoint, provider or external explanation service is involved.
+
+### How to read the table
+
+Start at each column’s model baseline and add its seven signed values to reach the final output. The baseline comes from the forest’s weighted tree paths. It is neither a healthy reference farm nor an observed regional average.
+
+- The risk column uses the raw regression index and index-point contributions. There is no weather blend.
+- The other columns explain the top pest and disease candidates. The API returns class scores and their contributions as fractions. The dashboard multiplies both by 100, showing scores as percentages and changes as percentage points.
+- Positive values raise the model output relative to its baseline. Negative values lower it. Rounding occurs only for display and the original prediction fields. A small difference between the visible sum and the final score can result from rounding.
+
+### Implementation and limits
+
+`backend/ml/explain.py` uses SHAP TreeExplainer with tree-path-dependent perturbation and raw forest outputs. Each fitted pipeline transforms the same request used for prediction. The explainer reads its forest without fitting or sampling extra data. A process-local cache holds up to three explainers keyed by the fitted estimator. The first request can be slower. Individual farmer explanations are not cached.
+
+For these scikit-learn classifiers, raw forest outputs are the class scores from predict_proba. The winning label is looked up in the estimator’s own classes_ array to select both the SHAP output slice and matching expected value. The regressor has one output. The fitted column transformer identifies four numeric positions and the one-hot encoder supplies the widths of crop, soil and stage. All signed contributions within each category group are summed, including those for inactive levels.
+
+Every available entry returns its candidate (null for regression), unit, baseline, seven contributions and unrounded output. The server checks that the baseline plus contributions matches the unrounded prediction within **1e-6 absolute tolerance** in native units, with zero relative tolerance. A missing dependency, incompatible output shape or failed check returns an unavailable status for the affected explanation. Valid scores remain visible.
+
+SHAP describes the model’s calculation for these inputs. It cannot establish agricultural cause and effect, confirm a diagnosis or convert the risk index into a probability. Correlated features and sparse outbreak data can affect the allocation of contributions. Explanations do not change the predictions or establish improved accuracy.
 
 ## Run the safe demo
 
@@ -95,6 +125,6 @@ DEMO_MODE=true .venv/bin/python -B -m unittest -v
 .venv/bin/python -B check_db.py
 ```
 
-Tests run in process with HTTPX ASGI transport and intercepted provider requests. They repeat training in a temporary directory and compare metrics, predictions and probabilities with the generated bundle. No scheduler runs.
+API tests use in-process HTTPX ASGI transport and intercepted provider requests. The full suite includes fitting a separate two-class test forest and repeating training into a temporary directory to compare metrics, predictions and probabilities with the existing bundle. The focused Phase 3 command above avoids all model fitting. No scheduler runs.
 
-With the demo running, a separate optional integration check uses Node 20+ and no npm packages. Run `node test_dashboard.mjs 8012`. It signs in as the first sample account, executes dashboard scripts with a minimal DOM against real loopback HTTP endpoints, checks rendering and language switching, then simulates a model failure. Wait 30 seconds between code requests for this account. This test does not check visual layout.
+With the demo running, a separate optional integration check uses Node 20+ and no npm packages. Run `node test_dashboard.mjs 8012`. It signs in as the first sample account, executes dashboard scripts with a minimal DOM against real loopback HTTP endpoints, checks signed SHAP values, units and language switching, then simulates explanation and model failures. Wait 30 seconds between code requests for this account. This test does not check visual layout.

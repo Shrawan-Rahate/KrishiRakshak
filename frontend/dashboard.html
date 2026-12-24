@@ -1495,6 +1495,28 @@
       background: #059669
     }
 
+    .why-card {
+      grid-column: span 12;
+      min-width: 0;
+      background: var(--white);
+      border-radius: var(--r);
+      box-shadow: var(--sh);
+      padding: 16px 20px;
+      color: var(--textm);
+      font-size: .85rem;
+      line-height: 1.5
+    }
+    .why-card summary { cursor: pointer; font-weight: 700; color: var(--g1); font-size: 1rem }
+    .why-card p { margin-top: 8px }
+    .why-scroll { overflow-x: auto; margin-top: 10px }
+    .why-card table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums }
+    .why-card th, .why-card td { padding: 5px 8px; text-align: right; border-bottom: 1px solid #e5e7eb }
+    .why-card th:first-child { text-align: left }
+    .why-card thead, .why-card tfoot { background: #f0fdf4; color: var(--g1); font-weight: 700 }
+    .why-card td { white-space: nowrap }
+    .why-card .increase { color: var(--g2); font-weight: 600 }
+    .why-card .decrease { color: #92400e }
+
     /* SOLUTIONS */
     .sol-card {
       grid-column: span 12;
@@ -2185,6 +2207,14 @@
                     Farmer ID to load...</div>
                 </div>
               </div>
+              <details class="why-card" id="why-card" hidden>
+                <summary id="why-title">Why this prediction?</summary>
+                <p id="why-guide"></p>
+                <div class="why-scroll" tabindex="0">
+                  <table id="why-table" aria-labelledby="why-title" aria-describedby="why-guide why-note"></table>
+                </div>
+                <p id="why-note"></p>
+              </details>
               <!-- Solutions -->
               <div class="sol-card" id="sol-card" style="display:none">
                 <h3>🌿 <span data-i18n="sol.h">Treatment references</span> <span

@@ -17,6 +17,31 @@ const labels = {
   metrics: ['Holdout accuracy · pest / disease', 'परीक्षण सटीकता · कीट / रोग', 'चाचणी अचूकता · कीड / रोग'],
   empty: ['No matching reference', 'कोई मेल खाता संदर्भ नहीं', 'जुळणारा संदर्भ नाही'],
   days: ['days before harvest', 'कटाई से पहले दिन', 'कापणीपूर्वी दिवस'],
+  why: ['Why this prediction?', 'यह अनुमान क्यों?', 'हा अंदाज का आला?'],
+  whyGuide: [
+    'Start at the model baseline. A plus raises the score and a minus lowers it. Risk uses index points. Pest and disease changes use percentage points.',
+    'मॉडल के मूल मान से शुरू करें। प्लस अंक बढ़ाता है और माइनस घटाता है। जोखिम के बदलाव सूचकांक अंकों में और कीट व रोग के बदलाव प्रतिशत अंकों में हैं।',
+    'मॉडेलच्या मूळ गुणांपासून सुरुवात करा. अधिक चिन्ह गुण वाढवते आणि वजा चिन्ह घटवते. जोखमीतील बदल निर्देशांक गुणांत आणि कीड व रोगाचे बदल टक्केवारी गुणांत आहेत.'
+  ],
+  whyNote: [
+    'SHAP explains model scores, not causes in the field. Candidates are not diagnoses. The risk index is not a disease probability. Rounded values may differ slightly.',
+    'SHAP मॉडल के अंक समझाता है, खेत में होने वाले बदलावों के कारण नहीं। ये संभावित पैटर्न हैं, निदान नहीं। जोखिम सूचकांक रोग की संभावना नहीं है। पूर्णांकन से थोड़ा अंतर हो सकता है।',
+    'SHAP मॉडेलचे गुण समजावते, शेतातील बदलांची कारणे नाहीत. हे संभाव्य नमुने आहेत, निदान नाही. जोखीम निर्देशांक रोगाची शक्यता नाही. पूर्णांकनामुळे थोडा फरक पडू शकतो.'
+  ],
+  whyMissing: ['Explanation unavailable', 'व्याख्या उपलब्ध नहीं है', 'स्पष्टीकरण उपलब्ध नाही'],
+  input: ['Input', 'घटक', 'घटक'],
+  risk: ['Risk index', 'जोखिम सूचकांक', 'जोखीम निर्देशांक'],
+  pest: ['Pest', 'कीट', 'कीड'],
+  disease: ['Disease', 'रोग', 'रोग'],
+  baseline: ['Model baseline', 'मॉडल का मूल मान', 'मॉडेलचे मूळ गुण'],
+  final: ['Final score', 'अंतिम अंक', 'अंतिम गुण'],
+  temperature_avg: ['Temperature', 'तापमान', 'तापमान'],
+  humidity_avg: ['Humidity', 'नमी', 'आर्द्रता'],
+  rainfall_mm: ['Rainfall', 'वर्षा', 'पाऊस'],
+  wind_speed: ['Wind speed', 'हवा की गति', 'वाऱ्याचा वेग'],
+  crop: ['Crop', 'फसल', 'पीक'],
+  soil_type: ['Soil type', 'मिट्टी का प्रकार', 'मातीचा प्रकार'],
+  crop_stage: ['Crop stage', 'फसल की अवस्था', 'पिकाची अवस्था'],
   disabled: ['SMS alerts disabled', 'SMS अलर्ट बंद', 'SMS सूचना बंद']
 };
 const label = key => labels[key][{en:0, hi:1, mr:2}[lang]];
@@ -65,6 +90,7 @@ async function fetchFarmer() {
 
 function renderAnalysis() {
   const {state, weather:w, result:r} = analysis;
+  renderWhy(r);
   const sample = w?.source === 'demo';
   const source = sample ? label('demo') : 'OpenWeatherMap';
   byId('prediction-state').textContent = [w && source, label(state), label('disabled')].filter(Boolean).join(' · ');
@@ -188,4 +214,65 @@ function renderSolutions(rows) {
     }
     grid.appendChild(card);
   });
+}
+
+// Class scores are fractions in the API. Scale the whole column, including its baseline.
+function renderWhy(result) {
+  const card = byId('why-card'), table = byId('why-table');
+  table.replaceChildren();
+  card.hidden = !result;
+  if (!result) return;
+  const tasks = ['risk', 'pest', 'disease'];
+  const data = tasks.map(task => result.explanations?.[task]);
+  const available = item => item?.status === 'available';
+  const any = data.some(available);
+  byId('why-title').textContent = label('why');
+  byId('why-guide').textContent = any ? label('whyGuide') : label('whyMissing');
+  byId('why-note').textContent = any ? label('whyNote') : '';
+  if (!any) return;
+
+  function cell(parent, tag, text, style = '') {
+    const node = document.createElement(tag);
+    node.textContent = text;
+    node.className = style;
+    if (tag === 'th') node.scope = parent.children.length ? 'col' : 'row';
+    parent.appendChild(node);
+  }
+  function section(tag) {
+    const node = document.createElement(tag);
+    table.appendChild(node);
+    return node;
+  }
+  const header = document.createElement('tr');
+  cell(header, 'th', label('input'));
+  tasks.forEach((task, i) => {
+    const item = data[i];
+    const title = item?.candidate ? label(task) + ' · ' + item.candidate : label(task);
+    cell(header, 'th', available(item) ? title : title + ' · ' + label('whyMissing'));
+  });
+  section('thead').appendChild(header);
+  const body = section('tbody');
+  function row(parent, key, extract, signed = false) {
+    const tr = document.createElement('tr');
+    cell(tr, 'th', label(key));
+    for (const item of data) {
+      if (!available(item)) {
+        cell(tr, 'td', '—');
+        continue;
+      }
+      const fraction = item.unit === 'class_score_fraction';
+      const value = extract(item) * (fraction ? 100 : 1);
+      const magnitude = Math.abs(value).toFixed(2);
+      const sign = signed && value !== 0 ? (value > 0 ? '+' : '−') : '';
+      const shown = sign && magnitude === '0.00' ? '<0.01' : magnitude;
+      cell(tr, 'td', sign + shown + (fraction && !signed ? '%' : ''),
+        sign ? (value > 0 ? 'increase' : 'decrease') : '');
+    }
+    parent.appendChild(tr);
+  }
+  row(body, 'baseline', item => item.baseline);
+  for (const feature of Object.keys(data.find(available).contributions)) {
+    row(body, feature, item => item.contributions[feature], true);
+  }
+  row(section('tfoot'), 'final', item => item.output);
 }

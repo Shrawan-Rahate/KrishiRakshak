@@ -98,6 +98,26 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn(row["pest_or_disease"], names)
         self.assertEqual(main.treatment_lookup("Cotton", "absent")["treatments"], [])
 
+    async def test_explanation_access_and_failure(self):
+        body = dict(PRED, farmer_id="FR00001")
+        with patch("backend.ml.explain.explain_one", side_effect=RuntimeError("private details")) as compute:
+            self.assertEqual((await self.client.post("/api/predict", json=body)).status_code, 401)
+            await self.login()
+            other = await self.client.post("/api/predict", json=dict(body, farmer_id="FR00002"))
+            self.assertEqual(other.status_code, 403)
+            compute.assert_not_called()
+            failed = await self.client.post("/api/predict", json=body)
+            self.assertEqual(failed.status_code, 200)
+            self.assertNotIn("private details", failed.text)
+            fallback = failed.json()["prediction"]
+            self.assertEqual(fallback.pop("explanations"), {
+                task: {"status": "unavailable"} for task in ("risk", "pest", "disease")
+            })
+        valid = (await self.client.post("/api/predict", json=body)).json()["prediction"]
+        for item in valid.pop("explanations").values():
+            self.assertEqual(item["status"], "available")
+        self.assertEqual(valid, fallback)
+
     async def test_otp_limits(self):
         await self.send()
         self.assertEqual((await self.send()).status_code, 429)
