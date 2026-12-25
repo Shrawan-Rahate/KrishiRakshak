@@ -55,7 +55,7 @@ async def local_only(request: Request, call_next):
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["Content-Security-Policy"] = (
         "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
-        "connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'"
+        "connect-src 'self'; img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'"
     )
     return response
 
@@ -286,6 +286,12 @@ def predict(req: Prediction, fid: str = Depends(current)):
 @app.get("/api/health")
 def health():
     return {"status": "ok", "demo_mode": config.DEMO_MODE, "alerts": "disabled"}
+
+
+@app.post("/api/vision/scan")
+async def scan_crop(request: Request, fid: str = Depends(current)):
+    from backend.vision.routes import scan
+    return await scan(request)
 
 
 app.mount("/", StaticFiles(directory=config.ROOT / "frontend", html=True), name="frontend")

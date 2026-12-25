@@ -3,9 +3,14 @@ let timerInterval;
 if (!challenge) {
   location.replace('login.html');
 } else {
+  if (challenge.demo) {
+    T.en['otp.sent'] = 'Demo · No SMS sent. Sample code ';
+    T.hi['otp.sent'] = 'डेमो · SMS नहीं भेजा गया। नमूना कोड ';
+    T.mr['otp.sent'] = 'डेमो · SMS पाठवलेला नाही. नमुना कोड ';
+    applyLang();
+  }
   byId('otp-ph-show').textContent = challenge.demo
-    ? 'Demo · No SMS sent. Sample code ' + challenge.phone.slice(-6)
-    : '+91 ••••••' + challenge.phone.slice(-4);
+    ? challenge.phone.slice(-6) : '+91 ••••••' + challenge.phone.slice(-4);
   setupOTPBoxes();
   startTimer();
 }

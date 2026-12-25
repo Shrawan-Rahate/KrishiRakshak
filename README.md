@@ -1,21 +1,82 @@
 # KrishiRakshak
 
-Phase 3 is a local FastAPI preview with the original multilingual HTML interface. The default demo uses synthetic identities, fixed sample weather and locally trained Random Forest pipelines. It sends no messages and needs no provider credentials. Do not use it for farm decisions or expose it to the internet.
+KrishiRakshak is a local FastAPI preview with the original multilingual HTML interface. The default demo uses synthetic identities, fixed sample weather and locally trained Random Forest pipelines. It sends no messages and needs no provider credentials. Do not use it for farm decisions or expose it to the internet.
 
-## Implemented vs Planned
-
-**Implemented through Phase 3**
+## Implemented features
 
 - Synthetic demo accounts, OTP verification, expiring sessions and farmer-specific access checks.
 - Offline Random Forest training, farmer-grouped evaluation and authenticated inference for pest and disease candidates and a derived risk index.
 - English, Hindi and Marathi dashboard with sample weather and crop-specific treatment references.
 - Local TreeSHAP explanations for the risk index and both top-ranked candidates, available in English, Hindi and Marathi.
+- Local MobileNetV3-Small classification for tomato leaf images.
 
-**Planned for future development**
+## Architecture
 
-- Limited crop disease image classification using MobileNetV3 and PyTorch transfer learning.
+```mermaid
+flowchart TD
+    UI["Farmer browser · English / हिन्दी / मराठी"] --> API["FastAPI · same-origin session cookie"]
+    API --> Auth["OTP, session and farmer ownership checks"]
+    Auth --> Profile["Farmer profile + backend weather"]
+    Profile --> RF["Seven inputs → fitted preprocessing → three Random Forests"]
+    RF --> Result["Pest and disease candidates + raw risk index"]
+    RF --> SHAP["TreeSHAP · seven grouped contributions per output"]
+    Result --> Ref["Crop and candidate treatment lookup"]
+    Auth --> Upload["In-memory JPEG / PNG validation"]
+    Upload --> Vision["MobileNetV3-Small · three tomato classes"]
+    Vision --> Scan["Candidate or uncertain result"]
+```
 
-Image classification is outside this release.
+Demo mode uses synthetic accounts and fixed weather. The two inference paths run independently using trusted local weights. [Screenshot guide](docs/screenshots/README.md)
+
+## Local setup
+
+From the repository root on macOS or Linux, create a Python 3.12 environment and install the pinned application and vision dependencies.
+
+```sh
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -r requirements-vision.txt
+.venv/bin/python -m pip check
+```
+
+Provision the [required local files](#local-files-required-before-startup), then [start the demo](#run-the-safe-demo). Scan Crop also needs the trained checkpoint at `private/vision/tomato.safetensors`. The following section describes how to reproduce it.
+
+## Tomato leaf classification
+
+Scan Crop accepts one tomato leaf photo and ranks Healthy, Early Blight and Late Blight. The authenticated API streams JPEG or PNG bytes up to 5 MiB and checks the decoded format and dimensions. Images are processed in memory. The interface previews the file locally. The classifier abstains if the leading softmax score is below 0.70 or its lead over the next score is below 0.15. These are fixed heuristics. A high model score cannot confirm a diagnosis or establish that an image is a tomato leaf.
+
+The training subset uses 150 original color photographs per class from [PlantVillage revision 7f7ecc7](https://github.com/spMohanty/PlantVillage-Dataset/tree/7f7ecc7e1eaca78107e3affe7cb5abd9427e139a/raw/color). The [authors' paper](https://arxiv.org/abs/1511.08060) specifies [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/) and applies those terms to algorithms trained on the data. The terms permit local training and require attribution and share-alike for covered redistributed material. Credit Hughes and Salathé and cite Mohanty, Hughes and Salathé. The [pretrained MobileNetV3-Small checkpoint](https://huggingface.co/timm/mobilenetv3_small_100.lamb_in1k) declares Apache-2.0. Keep the photos, pretrained checkpoint and all derived outputs under ignored `private/vision/`.
+
+Install `requirements-vision.txt` in the existing Python 3.12 environment. Place the authors’ [leaf-map.json](https://huggingface.co/datasets/mohanty/PlantVillage/blob/main/leaf_grouping/leaf-map.json) and the checkpoint’s `model.safetensors` (as `pretrained.safetensors`) under `private/vision/`. Run these commands from the repository root.
+
+```sh
+# Only if the licensed image subset is missing
+.venv/bin/python -B -m backend.vision.download
+# Offline training with the provisioned images and pretrained weights
+.venv/bin/python -u -B -m backend.vision.train > private/vision/training.log
+DEMO_MODE=true .venv/bin/python -B -m unittest -v test_vision
+```
+
+Run local inference with `.venv/bin/python -B -m backend.vision.inference path/to/leaf.jpg`.
+
+The downloader uses seed 42 and downloads the three specified classes. Training uses author leaf groups, filename grouping where available, exact hashes and dHash matching to keep related images together. The grouped folds reserve separate validation and test partitions. Only training images get a random flip. The frozen feature extractor uses Apple MPS when available, with CPU fallback. The head uses AdamW with up to 25 epochs and early stopping on validation loss. Inference uses CPU and loads the local checkpoint on demand. Without the checkpoint the route returns an unavailable state. Evaluation reports stay in `private/vision/evaluation.json`.
+
+### Measured results on the local subset
+
+The seed-42 split assigned 269 images to training, 90 to validation and 91 to the held-out test. These partitions contained 234, 78 and 78 distinct image groups respectively, with zero detected group overlap. Author leaf IDs were unavailable for 119 of the 450 images. Filename, exact-byte and perceptual-hash checks reduce the risk of undetected repeated views.
+
+Training ran for 25 epochs on Apple MPS using torch 2.8.0, torchvision 0.23.0, timm 1.0.26 and Pillow 12.2.0. The validation rule retained epoch 22 (cross-entropy 0.086119). Epoch 24's decrease was smaller than the configured minimum improvement of 0.0001. The selected weights are saved locally in `private/vision/tomato.safetensors`.
+
+On all 91 held-out images, top-1 accuracy was **83/91 (91.21%)** and macro F1 was **0.9107**. The last three columns give confusion-matrix counts by predicted class.
+
+| Actual class | Images | Precision | Recall | F1 | Pred. Healthy | Pred. Early Blight | Pred. Late Blight |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Healthy | 32 | 1.0000 | 0.9688 | 0.9841 | 31 | 0 | 1 |
+| Early Blight | 30 | 0.8966 | 0.8667 | 0.8814 | 0 | 26 | 4 |
+| Late Blight | 29 | 0.8387 | 0.8966 | 0.8667 | 0 | 3 | 26 |
+
+The dashboard's fixed uncertainty rule returned a candidate for 84 images, including 80 correct candidates, and abstained on 7. Seven of the eight top-1 errors confused early and late blight.
+
+PlantVillage photos were taken in controlled conditions. Unmapped images may include related views beyond what the duplicate checks catch. The held-out test estimates performance on this subset. Field performance and recognition of unsupported crops or diseases require separate evaluation.
 
 ## Local files required before startup
 
@@ -106,6 +167,10 @@ Training reads the historical CSV only. It replaces the local three-pipeline bun
 
 Only load trusted local artifacts. A matching checksum detects accidental changes but cannot authenticate a replaced manifest. The loader checks the dataset, feature order, library versions and bundle checksum before deserialization. The API reports 503 for unavailable or incompatible models. Legacy pickle files are outside the serving directory.
 
+### Environmental model results
+
+The farmer-grouped holdout reserved 19 observations from 14 farmers. Training used 81 observations from 52 other farmers, with five grouped folds for cross-validation. On the holdout, pest accuracy was **47.37%** (macro F1 **0.413**), tying the crop-mode baseline. Disease accuracy was **52.63%** (macro F1 **0.384**), one correct prediction ahead of crop mode. Risk-index MAE was **14.35** and RMSE **16.29** index points. The training-median baseline had lower errors (MAE **13.64**, RMSE **15.29**). One held-out case changes classification accuracy by 5.26 percentage points. These results describe a small outbreak-only sample.
+
 ## Verify inference
 
 After login the dashboard requests the signed-in profile, weather and POST /api/predict using the same-origin session cookie. The default example uses Cotton, Laterite, Harvesting, 29 °C, 72% humidity, 4 mm rainfall and 12 km/h wind. Check Settings for the model version and held-out scores. Language changes reuse the same response. Only matching crop and candidate reference rows are displayed. No prediction triggers messaging.
@@ -116,7 +181,7 @@ The endpoint requires farmer_id and four JSON numbers named temperature (°C), h
 
 Public SMS sending and retraining routes are removed. The scheduler is disabled. Demo startup never retrains models. The offline training command replaces the local model outputs. The reproducibility test trains a separate copy in a temporary directory and leaves the local outputs unchanged.
 
-Before introducing uploads, remediate python-multipart 0.0.9 ([CVE-2024-53981](https://github.com/advisories/GHSA-59g5-xgcq-4qw3), affected below 0.0.18), review the FastAPI/Starlette and requests pins, scan and lock the full dependency tree, and test upload limits. No dependencies were upgraded during this phase.
+Phase 4 pins python-multipart 0.0.27 to address [CVE-2024-53981](https://github.com/advisories/GHSA-59g5-xgcq-4qw3). The vision route uses bounded raw image uploads.
 
 ## Offline checks
 
@@ -127,4 +192,4 @@ DEMO_MODE=true .venv/bin/python -B -m unittest -v
 
 API tests use in-process HTTPX ASGI transport and intercepted provider requests. The full suite includes fitting a separate two-class test forest and repeating training into a temporary directory to compare metrics, predictions and probabilities with the existing bundle. The focused Phase 3 command above avoids all model fitting. No scheduler runs.
 
-With the demo running, a separate optional integration check uses Node 20+ and no npm packages. Run `node test_dashboard.mjs 8012`. It signs in as the first sample account, executes dashboard scripts with a minimal DOM against real loopback HTTP endpoints, checks signed SHAP values, units and language switching, then simulates explanation and model failures. Wait 30 seconds between code requests for this account. This test does not check visual layout.
+With the demo running, a separate optional integration check uses Node 20+ and no npm packages. Run `node test_dashboard.mjs 8012`. Append the quoted path to a local held-out tomato JPEG to exercise the authenticated Scan Crop upload and check the displayed scores in the same session. It signs in as the first sample account, executes dashboard scripts with a minimal DOM against real loopback HTTP endpoints, checks signed SHAP values, units and language switching, then simulates explanation and model failures. Wait 30 seconds between code requests for this account. This test does not check visual layout.

@@ -47,3 +47,8 @@ private/
 /datasets/organic_bio_treatment_100_multilang.csv
 /backend/models/
 /MODEL_CARD.md
+
+# Local vision training assets and checkpoints
+*.pt
+*.pth
+*.safetensors

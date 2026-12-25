@@ -6,7 +6,7 @@ import vm from 'node:vm';
 const port = Number(process.argv[2] || 8000);
 assert(Number.isInteger(port) && port > 0 && port <= 65535);
 const origin = 'http://127.0.0.1:' + port;
-let cookie = '', prediction;
+let cookie = '', prediction, scan;
 const paths = [];
 async function local(path, options = {}) {
   assert.match(path, /^\/api\/[a-zA-Z0-9/-]+$/);
@@ -15,6 +15,7 @@ async function local(path, options = {}) {
     headers:{...options.headers, origin, cookie}});
   if (res.headers.has('set-cookie')) cookie = res.headers.get('set-cookie').split(';')[0];
   if (path === '/api/predict' && res.ok) prediction = (await res.clone().json()).prediction;
+  if (path === '/api/vision/scan' && res.ok) scan = await res.clone().json();
   return res;
 }
 const health = await (await local('/api/health')).json();
@@ -31,7 +32,7 @@ function element() {
   const selectors = new Map();
   return {
     style:{}, classList:{add(){}, remove(){}, toggle(){}}, children:[],
-    querySelectorAll(){return [];}, setAttribute(){}, appendChild(child){this.children.push(child);}, replaceChildren(){this.children=[];},
+    events:{}, addEventListener(type, handler){this.events[type]=handler;}, removeAttribute(key){delete this[key];}, querySelectorAll(){return [];}, setAttribute(){}, appendChild(child){this.children.push(child);}, replaceChildren(){this.children=[];},
     querySelector(k){if (!selectors.has(k)) selectors.set(k,element()); return selectors.get(k);}
   };
 }
@@ -40,7 +41,7 @@ const ids = Object.fromEntries([...html.matchAll(/\bid="([^"]+)"/g)].map(m=>[m[1
 const document = {...element(), getElementById:id=>ids[id], querySelectorAll:()=>[],
   addEventListener(){}, createElement:element};
 const context = vm.createContext({document, window:{addEventListener(){}}, localStorage:{removeItem(){}},
-  fetch:local, setTimeout});
+  fetch:local, setTimeout, URL, AbortController});
 try {
   for (const [,src,script] of html.matchAll(/<script(?: src="([^"]+)")?>([\s\S]*?)<\/script>/g)) {
     const js = src ? fs.readFileSync('frontend/'+src,'utf8') : script;
@@ -87,6 +88,28 @@ try {
     assert.match(ids['why-table'].children[1].children[1].children[0].textContent,/[\u0900-\u097f]/);
   }
   context.setLang('en');
+  if (process.argv[3]) {
+    const photo = new Blob([fs.readFileSync(process.argv[3])], {type:'image/jpeg'});
+    ids['scan-file'].files = [photo];
+    ids['scan-file'].events.change();
+    assert.equal(ids['scan-preview'].hidden, false);
+    assert.equal(ids['scan-submit'].disabled, false);
+    await ids['scan-submit'].events.click();
+    assert.ok(scan);
+    assert.equal(paths.filter(path=>path==='/api/vision/scan').length, 1);
+    const message = ids['scan-result'].textContent;
+    assert.ok(message.startsWith(scan.candidate || 'Uncertain result.'));
+    for (const [label, value] of Object.entries(scan.scores)) {
+      assert.ok(message.includes(label + ' ' + (100*value).toFixed(1) + '%'));
+    }
+    for (const language of ['hi','mr']) {
+      context.setLang(language);
+      assert.match(ids['scan-result'].textContent, /[\u0900-\u097f]/);
+    }
+    context.setLang('en');
+    URL.revokeObjectURL(ids['scan-preview'].src);
+    console.log('Authenticated dashboard scan:', message);
+  }
   assert.equal(paths.filter(p=>p==='/api/predict').length,1);
   context.fetch = (path,opts)=>path==='/api/predict' ?
     Response.json({prediction:{...prediction, explanations:{}}}) : local(path,opts);
